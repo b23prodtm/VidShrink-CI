@@ -1,0 +1,7 @@
+# fastlane/Appfile
+# Identifiants de l'application pour Fastlane
+
+app_identifier(["com.vidshrink.app", "com.vidshrink.app.widget"])
+apple_id(ENV["APPLE_ID"])                  # ex: dev@vidshrink.com
+team_id(ENV["APPLE_TEAM_ID"])              # ex: ABCD1234EF
+itc_team_id(ENV["APP_STORE_CONNECT_TEAM_ID"])  # ID numérique App Store Connect

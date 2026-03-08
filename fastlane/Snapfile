@@ -1,0 +1,28 @@
+# fastlane/Snapfile
+# Configuration Snapshot pour captures d'écran automatisées
+
+devices([
+  "iPhone 15 Pro Max",       # 6.7" – Obligatoire App Store
+  "iPhone 15 Pro",           # 6.1" – Obligatoire App Store
+  "iPhone SE (3rd generation)",  # 4.7"
+  "iPad Pro (12.9-inch) (6th generation)",  # Obligatoire si app iPad
+  "iPad Pro (11-inch) (4th generation)",
+])
+
+languages([
+  "fr-FR",
+  "en-US",
+])
+
+scheme("VidShrinkUITests")
+output_directory("./fastlane/screenshots")
+clear_previous_screenshots(true)
+
+override_status_bar(true)
+override_status_bar_arguments("--time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4")
+
+dark_mode(true)
+concurrent_simulators(false)
+
+# Timeout par screenshot
+launch_arguments(["-UITestingMode YES"])

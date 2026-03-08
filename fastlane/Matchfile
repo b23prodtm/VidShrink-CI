@@ -1,0 +1,24 @@
+# fastlane/Matchfile
+# Configuration Match pour la gestion des certificats et profils
+# Stockage dans un repo Git privé chiffré
+
+git_url(ENV["MATCH_GIT_URL"])          # ex: git@github.com:votre-org/certs-private.git
+git_branch("main")
+storage_mode("git")
+
+type("appstore")                       # Par défaut : App Store
+
+app_identifier([
+  "com.vidshrink.app",
+  "com.vidshrink.app.widget"
+])
+
+team_id(ENV["APPLE_TEAM_ID"])
+username(ENV["APPLE_ID"])
+
+# En CI : lecture seule pour ne pas modifier les certs
+readonly(ENV["CI"] ? true : false)
+
+# Keychain personnalisé en CI
+keychain_name(ENV["CI"] ? "build.keychain" : "login.keychain")
+keychain_password(ENV["KEYCHAIN_PASSWORD"] || "")

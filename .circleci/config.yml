@@ -1,0 +1,489 @@
+# .circleci/config.yml
+# Pipeline CI/CD VidShrink – Build, Test, Sign, Publish sur App Store
+# Plateforme : macOS (Xcode 15+) via CircleCI
+# ─────────────────────────────────────────────────────────────────────
+
+version: 2.1
+
+# ──────────────────────────────────────────
+# ORBS
+# ──────────────────────────────────────────
+orbs:
+  # Orb officiel CircleCI pour iOS/macOS
+  macos: circleci/macos@2.5.2
+  # Slack pour les notifications
+  slack: circleci/slack@4.13.3
+
+# ──────────────────────────────────────────
+# PARAMÈTRES GLOBAUX
+# ──────────────────────────────────────────
+parameters:
+  xcode-version:
+    type: string
+    default: "15.3.0"
+  ruby-version:
+    type: string
+    default: "3.2"
+  node-version:
+    type: string
+    default: "20.11.0"
+  bundle-id:
+    type: string
+    default: "com.vidshrink.app"
+  scheme:
+    type: string
+    default: "VidShrink"
+
+# ──────────────────────────────────────────
+# EXECUTORS
+# ──────────────────────────────────────────
+executors:
+  # Executor macOS pour build iOS
+  macos-executor:
+    macos:
+      xcode: << pipeline.parameters.xcode-version >>
+    resource_class: macos.m1.large.gen1
+    environment:
+      BUNDLE_PATH: vendor/bundle
+      FL_OUTPUT_DIR: output
+      FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 120
+      FASTLANE_XCODEBUILD_SETTINGS_RETRIES: 10
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+
+# ──────────────────────────────────────────
+# COMMANDES RÉUTILISABLES
+# ──────────────────────────────────────────
+commands:
+
+  # Restore/save cache Bundler (gems Ruby)
+  restore-gems-cache:
+    steps:
+      - restore_cache:
+          keys:
+            - gems-v3-{{ checksum "Gemfile.lock" }}
+            - gems-v3-
+
+  save-gems-cache:
+    steps:
+      - save_cache:
+          key: gems-v3-{{ checksum "Gemfile.lock" }}
+          paths:
+            - vendor/bundle
+
+  # Restore/save cache SPM (Swift Package Manager)
+  restore-spm-cache:
+    steps:
+      - restore_cache:
+          keys:
+            - spm-v2-{{ checksum "VidShrink.xcodeproj/project.pbxproj" }}
+            - spm-v2-
+
+  save-spm-cache:
+    steps:
+      - save_cache:
+          key: spm-v2-{{ checksum "VidShrink.xcodeproj/project.pbxproj" }}
+          paths:
+            - .build
+            - ~/Library/Developer/Xcode/DerivedData
+
+  # Installation des dépendances Ruby (Fastlane + gems)
+  install-gems:
+    steps:
+      - restore-gems-cache
+      - run:
+          name: Install Ruby dependencies (Bundler)
+          command: |
+            gem install bundler --no-document
+            bundle config set --local path 'vendor/bundle'
+            bundle install --jobs 4 --retry 3
+      - save-gems-cache
+
+  # Configuration des credentials Apple
+  setup-keychain:
+    steps:
+      - run:
+          name: Setup temporary keychain
+          command: |
+            security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+            security set-keychain-settings -t 3600 -u build.keychain
+            security list-keychains -d user -s build.keychain
+
+  # Import du certificat de signature
+  import-signing-cert:
+    steps:
+      - run:
+          name: Import signing certificate
+          command: |
+            echo "$DISTRIBUTION_CERT_P12_BASE64" | base64 --decode > /tmp/distribution.p12
+            security import /tmp/distribution.p12 \
+              -k build.keychain \
+              -P "$DISTRIBUTION_CERT_PASSWORD" \
+              -T /usr/bin/codesign \
+              -T /usr/bin/xcodebuild
+            security set-key-partition-list \
+              -S apple-tool:,apple:,codesign: \
+              -s -k "$KEYCHAIN_PASSWORD" build.keychain
+            rm /tmp/distribution.p12
+
+  # Installation du provisioning profile
+  install-provisioning-profile:
+    steps:
+      - run:
+          name: Install provisioning profile (App + Widget)
+          command: |
+            mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+            # App principale
+            echo "$APP_PROVISIONING_PROFILE_BASE64" | base64 --decode \
+              > ~/Library/MobileDevice/Provisioning\ Profiles/VidShrink_AppStore.mobileprovision
+            # Widget Extension
+            echo "$WIDGET_PROVISIONING_PROFILE_BASE64" | base64 --decode \
+              > ~/Library/MobileDevice/Provisioning\ Profiles/VidShrink_Widget_AppStore.mobileprovision
+
+  # Cleanup keychain
+  cleanup-keychain:
+    steps:
+      - run:
+          name: Cleanup keychain
+          when: always
+          command: |
+            security delete-keychain build.keychain || true
+
+# ──────────────────────────────────────────
+# JOBS
+# ──────────────────────────────────────────
+jobs:
+
+  # ────────────────────────────────────────
+  # JOB 1 : Lint & Static Analysis
+  # ────────────────────────────────────────
+  lint:
+    executor: macos-executor
+    steps:
+      - checkout
+      - install-gems
+      - run:
+          name: SwiftLint
+          command: |
+            if which swiftlint > /dev/null; then
+              swiftlint lint --reporter junit > lint-results.xml || true
+            else
+              brew install swiftlint
+              swiftlint lint --reporter junit > lint-results.xml || true
+            fi
+      - store_test_results:
+          path: lint-results.xml
+      - store_artifacts:
+          path: lint-results.xml
+          destination: lint
+
+  # ────────────────────────────────────────
+  # JOB 2 : Unit Tests + UI Tests
+  # ────────────────────────────────────────
+  test:
+    executor: macos-executor
+    parallelism: 1
+    steps:
+      - checkout
+      - restore-spm-cache
+      - install-gems
+      - run:
+          name: Resolve Swift Package dependencies
+          command: |
+            xcodebuild -resolvePackageDependencies \
+              -scheme << pipeline.parameters.scheme >> \
+              -project VidShrink.xcodeproj
+      - save-spm-cache
+      - run:
+          name: Run Unit Tests
+          command: |
+            bundle exec fastlane test
+          no_output_timeout: 30m
+      - store_test_results:
+          path: output/test_results
+      - store_artifacts:
+          path: output/test_results
+          destination: test-results
+      - store_artifacts:
+          path: output/screenshots
+          destination: screenshots
+      - slack/notify:
+          event: fail
+          template: basic_fail_1
+          channel: $SLACK_CHANNEL_ID
+
+  # ────────────────────────────────────────
+  # JOB 3 : Build Debug (PR preview)
+  # ────────────────────────────────────────
+  build-debug:
+    executor: macos-executor
+    steps:
+      - checkout
+      - restore-spm-cache
+      - install-gems
+      - run:
+          name: Build Debug (simulator)
+          command: |
+            bundle exec fastlane build_debug
+          no_output_timeout: 20m
+      - store_artifacts:
+          path: output/Debug
+          destination: debug-build
+
+  # ────────────────────────────────────────
+  # JOB 4 : Build & Sign Release (TestFlight)
+  # ────────────────────────────────────────
+  build-release-testflight:
+    executor: macos-executor
+    steps:
+      - checkout
+      - restore-spm-cache
+      - install-gems
+      - setup-keychain
+      - import-signing-cert
+      - install-provisioning-profile
+      - run:
+          name: Bump build number
+          command: |
+            # Utilise le numéro de build CircleCI pour garantir l'unicité
+            bundle exec fastlane run increment_build_number \
+              build_number:$CIRCLE_BUILD_NUM \
+              xcodeproj:VidShrink.xcodeproj
+      - run:
+          name: Build & Archive (Release)
+          command: |
+            bundle exec fastlane build_release
+          no_output_timeout: 45m
+      - run:
+          name: Upload to TestFlight
+          command: |
+            bundle exec fastlane beta
+          no_output_timeout: 30m
+      - cleanup-keychain
+      - store_artifacts:
+          path: output/VidShrink.ipa
+          destination: ipa
+      - store_artifacts:
+          path: output/VidShrink.xcarchive.zip
+          destination: archive
+      - slack/notify:
+          event: pass
+          template: success_tagged_deploy_1
+          channel: $SLACK_CHANNEL_ID
+      - slack/notify:
+          event: fail
+          template: basic_fail_1
+          channel: $SLACK_CHANNEL_ID
+
+  # ────────────────────────────────────────
+  # JOB 5 : Publish App Store (Production)
+  # ────────────────────────────────────────
+  publish-appstore:
+    executor: macos-executor
+    steps:
+      - checkout
+      - restore-spm-cache
+      - install-gems
+      - setup-keychain
+      - import-signing-cert
+      - install-provisioning-profile
+      - run:
+          name: Bump version + build number
+          command: |
+            NEW_VERSION=$(echo $CIRCLE_TAG | sed 's/v//')
+            bundle exec fastlane run increment_version_number \
+              version_number:$NEW_VERSION \
+              xcodeproj:VidShrink.xcodeproj
+            bundle exec fastlane run increment_build_number \
+              build_number:$CIRCLE_BUILD_NUM \
+              xcodeproj:VidShrink.xcodeproj
+      - run:
+          name: Build & Archive Production
+          command: |
+            bundle exec fastlane build_release
+          no_output_timeout: 45m
+      - run:
+          name: Submit to App Store Review
+          command: |
+            bundle exec fastlane release
+          no_output_timeout: 30m
+      - cleanup-keychain
+      - store_artifacts:
+          path: output/VidShrink.ipa
+          destination: production-ipa
+      - slack/notify:
+          event: pass
+          custom: |
+            {
+              "blocks": [
+                {
+                  "type": "header",
+                  "text": { "type": "plain_text", "text": "🚀 VidShrink soumis à l'App Store !" }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    { "type": "mrkdwn", "text": "*Version :* $CIRCLE_TAG" },
+                    { "type": "mrkdwn", "text": "*Build :* $CIRCLE_BUILD_NUM" }
+                  ]
+                }
+              ]
+            }
+          channel: $SLACK_CHANNEL_ID
+      - slack/notify:
+          event: fail
+          template: basic_fail_1
+          channel: $SLACK_CHANNEL_ID
+
+  # ────────────────────────────────────────
+  # JOB 6 : Capture screenshots (Snapshot)
+  # ────────────────────────────────────────
+  screenshots:
+    executor: macos-executor
+    steps:
+      - checkout
+      - restore-spm-cache
+      - install-gems
+      - run:
+          name: Generate App Store screenshots
+          command: |
+            bundle exec fastlane screenshots
+          no_output_timeout: 60m
+      - store_artifacts:
+          path: fastlane/screenshots
+          destination: screenshots
+      - run:
+          name: Upload screenshots to App Store Connect
+          command: |
+            bundle exec fastlane upload_screenshots
+
+# ──────────────────────────────────────────
+# WORKFLOWS
+# ──────────────────────────────────────────
+workflows:
+
+  # ────────────────────────────────────────
+  # WORKFLOW 1 : Pull Request
+  # Déclenché sur toute PR vers main ou develop
+  # ────────────────────────────────────────
+  pull-request:
+    when:
+      and:
+        - not:
+            equal: [ main, << pipeline.git.branch >> ]
+        - not:
+            matches:
+              pattern: "^v\\d+\\.\\d+\\.\\d+$"
+              value: << pipeline.git.tag >>
+    jobs:
+      - lint:
+          filters:
+            branches:
+              ignore: main
+      - test:
+          requires:
+            - lint
+          filters:
+            branches:
+              ignore: main
+      - build-debug:
+          requires:
+            - test
+          filters:
+            branches:
+              ignore: main
+
+  # ────────────────────────────────────────
+  # WORKFLOW 2 : Integration (push sur main)
+  # Déclenché à chaque merge sur main
+  # → Build + TestFlight automatique
+  # ────────────────────────────────────────
+  integration:
+    when:
+      equal: [ main, << pipeline.git.branch >> ]
+    jobs:
+      - lint
+      - test:
+          requires:
+            - lint
+      - build-release-testflight:
+          requires:
+            - test
+          context:
+            - apple-credentials
+            - slack-credentials
+          filters:
+            branches:
+              only: main
+
+  # ────────────────────────────────────────
+  # WORKFLOW 3 : Release (tag vX.Y.Z)
+  # Déclenché par un tag Git de version
+  # → Build + App Store Submit
+  # ────────────────────────────────────────
+  release:
+    when:
+      matches:
+        pattern: "^v\\d+\\.\\d+\\.\\d+$"
+        value: << pipeline.git.tag >>
+    jobs:
+      - lint:
+          filters:
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
+            branches:
+              ignore: /.*/
+      - test:
+          requires:
+            - lint
+          filters:
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
+            branches:
+              ignore: /.*/
+      - screenshots:
+          requires:
+            - test
+          filters:
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
+            branches:
+              ignore: /.*/
+      - hold-production:
+          type: approval
+          requires:
+            - screenshots
+          filters:
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
+            branches:
+              ignore: /.*/
+      - publish-appstore:
+          requires:
+            - hold-production
+          context:
+            - apple-credentials
+            - slack-credentials
+          filters:
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
+            branches:
+              ignore: /.*/
+
+  # ────────────────────────────────────────
+  # WORKFLOW 4 : Nightly (screenshots auto)
+  # Déclenché chaque nuit à 2h UTC
+  # ────────────────────────────────────────
+  nightly:
+    triggers:
+      - schedule:
+          cron: "0 2 * * *"
+          filters:
+            branches:
+              only: main
+    jobs:
+      - screenshots:
+          context:
+            - apple-credentials

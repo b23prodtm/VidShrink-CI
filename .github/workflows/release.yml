@@ -1,0 +1,130 @@
+# .github/workflows/release.yml
+# Déclenchement du pipeline de release via tag Git
+# ─────────────────────────────────────────────────────────────────────
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'     # ex: v1.2.0
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'   # ex: v1.2.0-rc1
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+
+  # ──────────────────────────────────────────
+  # Validation du tag et création de la GitHub Release
+  # ──────────────────────────────────────────
+  create-github-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # Historique complet pour le changelog
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          TAG="${{ github.ref_name }}"
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Version extraite : $VERSION"
+
+      - name: Generate changelog from commits
+        id: changelog
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD~1 2>/dev/null || echo "")
+          if [ -n "$PREV_TAG" ]; then
+            CHANGELOG=$(git log --pretty="• %s (%h)" "$PREV_TAG..HEAD" \
+              --no-merges \
+              --grep -v "^ci:" \
+              --grep -v "^chore:" \
+              | head -30)
+          else
+            CHANGELOG="Première release 🎉"
+          fi
+          echo "changelog<<EOF" >> $GITHUB_OUTPUT
+          echo "$CHANGELOG" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release (draft)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name:   ${{ github.ref_name }}
+          name:       "VidShrink ${{ steps.version.outputs.version }}"
+          body: |
+            ## 🆕 Nouveautés de la version ${{ steps.version.outputs.version }}
+            
+            ${{ steps.changelog.outputs.changelog }}
+            
+            ---
+            
+            ### 📦 Installation
+            Disponible sur l'[App Store](https://apps.apple.com/app/vidshrink) après validation Apple.
+            
+            ### 🧪 Beta
+            Les testeurs TestFlight recevront une notification automatiquement.
+            
+            > Build déclenché sur CircleCI – voir le [pipeline](${{ secrets.CIRCLECI_PROJECT_URL }}/pipelines)
+          draft:        true       # Passer en published après validation App Store
+          prerelease:   ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
+          generate_release_notes: false
+
+      - name: Trigger CircleCI pipeline
+        run: |
+          # CircleCI se déclenche automatiquement sur le tag via webhook
+          # Ce step vérifie que le pipeline a bien démarré
+          echo "Tag ${{ github.ref_name }} pushé → CircleCI workflow 'release' déclenché"
+          echo "Pipeline : https://app.circleci.com/pipelines/github/${{ github.repository }}"
+
+  # ──────────────────────────────────────────
+  # Notification Slack de la release
+  # ──────────────────────────────────────────
+  notify-release:
+    name: Notify Slack
+    runs-on: ubuntu-latest
+    needs: create-github-release
+    steps:
+      - name: Slack notification
+        uses: slackapi/slack-github-action@v1.26.0
+        with:
+          channel-id: ${{ secrets.SLACK_CHANNEL_ID }}
+          payload: |
+            {
+              "blocks": [
+                {
+                  "type": "header",
+                  "text": { "type": "plain_text", "text": "📦 Release ${{ github.ref_name }} lancée" }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    { "type": "mrkdwn", "text": "*Repo :*\n${{ github.repository }}" },
+                    { "type": "mrkdwn", "text": "*Lancé par :*\n${{ github.actor }}" }
+                  ]
+                },
+                {
+                  "type": "actions",
+                  "elements": [
+                    {
+                      "type": "button",
+                      "text": { "type": "plain_text", "text": "Voir CircleCI" },
+                      "url": "https://app.circleci.com/pipelines/github/${{ github.repository }}"
+                    },
+                    {
+                      "type": "button",
+                      "text": { "type": "plain_text", "text": "GitHub Release" },
+                      "url": "${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}

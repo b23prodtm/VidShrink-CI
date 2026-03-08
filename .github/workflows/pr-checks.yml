@@ -1,0 +1,169 @@
+# .github/workflows/pr-checks.yml
+# Vérifications légères sur Pull Request (sans build macOS coûteux)
+# ─────────────────────────────────────────────────────────────────────
+
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+    types: [ opened, synchronize, reopened ]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+
+  # ──────────────────────────────────────────
+  # 1. Validation des fichiers Swift (SwiftLint)
+  # ──────────────────────────────────────────
+  swiftlint:
+    name: SwiftLint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Run SwiftLint via Docker
+        uses: norio-nomura/action-swiftlint@3.2.1
+        with:
+          args: --strict
+        env:
+          DIFF_BASE: ${{ github.base_ref }}
+
+  # ──────────────────────────────────────────
+  # 2. Validation configuration CircleCI
+  # ──────────────────────────────────────────
+  validate-circleci:
+    name: Validate CircleCI config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Install CircleCI CLI
+        run: |
+          curl -fLSs https://raw.githubusercontent.com/CircleCI-Public/circleci-cli/master/install.sh | sudo bash
+      
+      - name: Validate .circleci/config.yml
+        run: circleci config validate
+        env:
+          CIRCLECI_CLI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
+
+  # ──────────────────────────────────────────
+  # 3. Vérification des secrets CI requis
+  # ──────────────────────────────────────────
+  check-secrets:
+    name: Check required CI secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Verify required secrets are set
+        run: |
+          echo "Vérification des secrets CircleCI requis..."
+          MISSING=""
+          
+          # Liste des secrets obligatoires
+          REQUIRED_SECRETS=(
+            "APPLE_TEAM_ID"
+            "APPLE_ID"
+            "ASC_KEY_ID"
+            "ASC_ISSUER_ID"
+            "ASC_KEY_CONTENT"
+            "DISTRIBUTION_CERT_P12_BASE64"
+            "DISTRIBUTION_CERT_PASSWORD"
+            "APP_PROVISIONING_PROFILE_BASE64"
+            "WIDGET_PROVISIONING_PROFILE_BASE64"
+            "KEYCHAIN_PASSWORD"
+            "MATCH_GIT_URL"
+            "SLACK_ACCESS_TOKEN"
+            "SLACK_CHANNEL_ID"
+          )
+          
+          # Vérifier dans GitHub Secrets (pour la PR)
+          for secret in "${REQUIRED_SECRETS[@]}"; do
+            if [ -z "${!secret}" ]; then
+              echo "⚠️  Secret manquant dans CircleCI Contexts : $secret"
+              MISSING="$MISSING $secret"
+            fi
+          done
+          
+          if [ -n "$MISSING" ]; then
+            echo ""
+            echo "❌ Secrets manquants. À configurer dans CircleCI > Organization Settings > Contexts > apple-credentials"
+            echo "Voir CONFIGURATION.md pour la liste complète."
+          else
+            echo "✅ Tous les secrets sont configurés"
+          fi
+
+  # ──────────────────────────────────────────
+  # 4. Analyse statique du Fastfile
+  # ──────────────────────────────────────────
+  validate-fastfile:
+    name: Validate Fastfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+      
+      - name: Parse Fastfile (syntax check)
+        run: |
+          bundle exec fastlane lanes
+        working-directory: .
+
+  # ──────────────────────────────────────────
+  # 5. Commentaire récapitulatif sur la PR
+  # ──────────────────────────────────────────
+  pr-summary:
+    name: PR Summary Comment
+    runs-on: ubuntu-latest
+    needs: [ swiftlint, validate-circleci, validate-fastfile ]
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Post PR comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const results = {
+              swiftlint:        '${{ needs.swiftlint.result }}',
+              circleci:         '${{ needs.validate-circleci.result }}',
+              fastfile:         '${{ needs.validate-fastfile.result }}',
+            };
+            
+            const icon = (r) => r === 'success' ? '✅' : r === 'failure' ? '❌' : '⏭️';
+            
+            const body = `## 🔍 Résumé des vérifications PR
+            
+| Check | Statut |
+|-------|--------|
+| SwiftLint | ${icon(results.swiftlint)} ${results.swiftlint} |
+| CircleCI Config | ${icon(results.circleci)} ${results.circleci} |
+| Fastfile | ${icon(results.fastfile)} ${results.fastfile} |
+
+> Le build complet (tests + archive) sera lancé sur **CircleCI** après merge sur \`main\`.
+            `;
+            
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner, repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            
+            const botComment = comments.find(c => c.body.includes('Résumé des vérifications PR'));
+            
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                comment_id: botComment.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: context.issue.number, body,
+              });
+            }

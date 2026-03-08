@@ -1,0 +1,82 @@
+# .gitignore – VidShrink iOS
+
+# ──────────────────────────────────────────
+# Xcode
+# ──────────────────────────────────────────
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcshareddata/
+build/
+DerivedData/
+*.moved-aside
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+output/
+
+# ──────────────────────────────────────────
+# Swift Package Manager
+# ──────────────────────────────────────────
+.build/
+.swiftpm/
+*.resolved         # NE PAS ignorer si besoin de builds reproductibles
+
+# ──────────────────────────────────────────
+# Fastlane
+# ──────────────────────────────────────────
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/**/*.png
+fastlane/test_output/
+vendor/bundle/
+.bundle/
+
+# ──────────────────────────────────────────
+# Secrets & Credentials (JAMAIS dans Git)
+# ──────────────────────────────────────────
+*.p12
+*.p8
+*.mobileprovision
+.env
+.env.local
+.env.*.local
+Matchfile.bak
+AuthKey_*.p8
+
+# ──────────────────────────────────────────
+# macOS
+# ──────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+
+# ──────────────────────────────────────────
+# CI / Build artifacts
+# ──────────────────────────────────────────
+*.xcarchive
+lint-results.xml
+test_results/
+coverage/
+
+# ──────────────────────────────────────────
+# Ruby
+# ──────────────────────────────────────────
+.ruby-version

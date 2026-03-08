@@ -1,0 +1,320 @@
+# fastlane/Fastfile
+# Lanes Fastlane pour VidShrink
+# ─────────────────────────────────────────────────────────────────────
+
+default_platform(:ios)
+
+# ──────────────────────────────────────────
+# CONSTANTES
+# ──────────────────────────────────────────
+APP_IDENTIFIER      = "com.vidshrink.app"
+WIDGET_IDENTIFIER   = "com.vidshrink.app.widget"
+SCHEME              = "VidShrink"
+WORKSPACE           = "VidShrink.xcworkspace"  # ou .xcodeproj si pas de CocoaPods
+PROJECT             = "VidShrink.xcodeproj"
+TEAM_ID             = ENV["APPLE_TEAM_ID"]
+OUTPUT_DIR          = "output"
+XCARCHIVE_PATH      = "#{OUTPUT_DIR}/VidShrink.xcarchive"
+IPA_PATH            = "#{OUTPUT_DIR}/VidShrink.ipa"
+TESTFLIGHT_GROUPS   = ["Bêta Interne", "QA Team"]
+
+platform :ios do
+
+  # ──────────────────────────────────────────
+  # BEFORE ALL : préparation
+  # ──────────────────────────────────────────
+  before_all do
+    # Créer le dossier de sortie
+    FileUtils.mkdir_p(OUTPUT_DIR)
+    # Vérification de l'environnement
+    xcversion(version: "~> 15.3")
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : test
+  # Lance les tests unitaires et UI
+  # ──────────────────────────────────────────
+  lane :test do
+    run_tests(
+      scheme:               SCHEME,
+      project:              PROJECT,
+      devices:              ["iPhone 15 Pro", "iPhone 15"],
+      output_directory:     "#{OUTPUT_DIR}/test_results",
+      output_types:         "html,junit",
+      output_files:         "test_results.html,test_results.xml",
+      clean:                true,
+      code_coverage:        true,
+      derived_data_path:    "DerivedData",
+      result_bundle:        true,
+      fail_build:           true,
+      xcargs:               "CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=\"\"",
+    )
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : build_debug
+  # Build simulateur pour vérification PR
+  # ──────────────────────────────────────────
+  lane :build_debug do
+    gym(
+      scheme:            SCHEME,
+      project:           PROJECT,
+      configuration:     "Debug",
+      destination:       "generic/platform=iOS Simulator",
+      skip_codesigning:  true,
+      skip_package_ipa:  true,
+      derived_data_path: "DerivedData",
+      output_directory:  "#{OUTPUT_DIR}/Debug",
+      clean:             true,
+    )
+    UI.success("✅ Build Debug OK")
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : build_release
+  # Archive signée pour distribution
+  # ──────────────────────────────────────────
+  lane :build_release do
+    # Mise à jour automatique des profils via App Store Connect API
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path:                  PROJECT,
+      code_sign_identity:    "Apple Distribution",
+      bundle_identifier:     APP_IDENTIFIER,
+      profile_name:          "VidShrink AppStore",
+      build_configurations:  ["Release"]
+    )
+
+    gym(
+      scheme:                         SCHEME,
+      project:                        PROJECT,
+      configuration:                  "Release",
+      export_method:                  "app-store",
+      export_team_id:                 TEAM_ID,
+      include_bitcode:                false,
+      include_symbols:                true,
+      output_directory:               OUTPUT_DIR,
+      output_name:                    "VidShrink",
+      archive_path:                   XCARCHIVE_PATH,
+      clean:                          true,
+      disable_package_automatic_updates: true,
+      xcargs:                         "SWIFT_COMPILATION_MODE=wholemodule",
+      export_options: {
+        method:                       "app-store",
+        teamID:                       TEAM_ID,
+        uploadBitcode:                false,
+        uploadSymbols:                true,
+        compileBitcode:               false,
+        provisioningProfiles: {
+          APP_IDENTIFIER    => "VidShrink AppStore",
+          WIDGET_IDENTIFIER => "VidShrink Widget AppStore",
+        }
+      }
+    )
+
+    # Zipper l'archive pour stockage
+    zip(
+      path:        XCARCHIVE_PATH,
+      output_path: "#{XCARCHIVE_PATH}.zip",
+    )
+
+    UI.success("✅ Build Release OK → #{IPA_PATH}")
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : beta
+  # Upload vers TestFlight
+  # ──────────────────────────────────────────
+  lane :beta do
+    build_number = get_build_number(xcodeproj: PROJECT)
+    version      = get_version_number(xcodeproj: PROJECT, target: SCHEME)
+
+    upload_to_testflight(
+      api_key:                    app_store_connect_api_key_info,
+      ipa:                        IPA_PATH,
+      skip_waiting_for_build_processing: false,
+      wait_processing_timeout_duration:  600,
+      distribute_external:        true,
+      groups:                     TESTFLIGHT_GROUPS,
+      changelog:                  generate_changelog,
+      notify_external_testers:    true,
+      beta_app_review_info: {
+        contact_email:       ENV["REVIEW_CONTACT_EMAIL"],
+        contact_first_name:  "Bruno",
+        contact_last_name:   "VidShrink",
+        contact_phone:       ENV["REVIEW_CONTACT_PHONE"],
+        demo_account_name:   "",
+        demo_account_password: "",
+        notes:               "Compresseur vidéo pour iOS – aucun compte requis"
+      }
+    )
+
+    UI.success("🚀 Beta v#{version} (#{build_number}) uploadée sur TestFlight !")
+    
+    # Commit le bump de build number
+    commit_version_bump(
+      message:    "ci: bump build number to #{build_number} [skip ci]",
+      xcodeproj:  PROJECT,
+      force:      true,
+    )
+    push_to_git_remote(
+      remote: "origin",
+      local_branch: "HEAD",
+      remote_branch: "main",
+      force_with_lease: true,
+    )
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : release
+  # Soumet sur l'App Store (review automatique)
+  # ──────────────────────────────────────────
+  lane :release do
+    version = get_version_number(xcodeproj: PROJECT, target: SCHEME)
+
+    upload_to_app_store(
+      api_key:                     app_store_connect_api_key_info,
+      ipa:                         IPA_PATH,
+      app_version:                 version,
+      skip_binary_upload:          false,
+      overwrite_screenshots:       true,
+      submit_for_review:           true,
+      automatic_release:           false,     # Validation manuelle recommandée
+      phased_release:              true,      # Déploiement progressif (7 jours)
+      precheck_include_in_app_purchases: false,
+      submission_information: {
+        add_id_info_uses_idfa:                   false,
+        add_id_info_serves_ads:                  false,
+        add_id_info_tracks_action:               false,
+        add_id_info_tracks_install:              false,
+        add_id_info_limits_tracking:             true,
+        export_compliance_uses_encryption:       false,
+        export_compliance_encryption_updated:    false,
+        content_rights_has_rights:               true,
+        content_rights_contains_third_party_content: false,
+      },
+      release_notes: {
+        "fr-FR" => release_notes_fr,
+        "en-US" => release_notes_en,
+      }
+    )
+
+    UI.success("🎉 VidShrink v#{version} soumis à l'App Store !")
+
+    # Créer le tag Git de release
+    add_git_tag(tag: "v#{version}-submitted")
+    push_git_tags(remote: "origin")
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : screenshots
+  # Génère les captures d'écran avec Snapshot
+  # ──────────────────────────────────────────
+  lane :screenshots do
+    capture_screenshots(
+      scheme:           "VidShrinkUITests",
+      project:          PROJECT,
+      devices: [
+        "iPhone 15 Pro Max",
+        "iPhone 15 Pro",
+        "iPhone 15",
+        "iPhone SE (3rd generation)",
+        "iPad Pro (12.9-inch) (6th generation)",
+        "iPad Pro (11-inch) (4th generation)",
+      ],
+      languages:        ["fr-FR", "en-US"],
+      output_directory: "fastlane/screenshots",
+      clear_previous_screenshots: true,
+      concurrent_simulators: false,
+      override_status_bar:   true,
+      dark_mode:             true,
+    )
+  end
+
+  lane :upload_screenshots do
+    upload_to_app_store(
+      api_key:               app_store_connect_api_key_info,
+      skip_binary_upload:    true,
+      skip_metadata:         false,
+      overwrite_screenshots: true,
+      screenshots_path:      "fastlane/screenshots",
+    )
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : certs (Match – gestion des certs)
+  # Synchronise les certificats via Git privé
+  # ──────────────────────────────────────────
+  lane :certs do |options|
+    type = options[:type] || "appstore"   # appstore | development | adhoc
+
+    match(
+      type:               type,
+      app_identifier:     [APP_IDENTIFIER, WIDGET_IDENTIFIER],
+      git_url:            ENV["MATCH_GIT_URL"],
+      git_branch:         "main",
+      team_id:            TEAM_ID,
+      readonly:           is_ci,          # Lecture seule en CI
+      keychain_name:      "build.keychain",
+      keychain_password:  ENV["KEYCHAIN_PASSWORD"],
+      verbose:            false,
+    )
+  end
+
+  # ──────────────────────────────────────────
+  # LANE : refresh_dsyms
+  # Re-télécharge les dSYMs depuis App Store
+  # ──────────────────────────────────────────
+  lane :refresh_dsyms do
+    download_dsyms(
+      api_key:    app_store_connect_api_key_info,
+      version:    "latest",
+      output_dir: "#{OUTPUT_DIR}/dSYMs",
+    )
+    # Upload vers Crashlytics / Sentry si configuré
+    # upload_symbols_to_crashlytics(dsym_path: "#{OUTPUT_DIR}/dSYMs")
+    UI.success("dSYMs mis à jour dans #{OUTPUT_DIR}/dSYMs")
+  end
+
+  # ──────────────────────────────────────────
+  # HELPERS PRIVÉS
+  # ──────────────────────────────────────────
+
+  # Clé API App Store Connect (JWT)
+  def app_store_connect_api_key_info
+    app_store_connect_api_key(
+      key_id:          ENV["ASC_KEY_ID"],
+      issuer_id:       ENV["ASC_ISSUER_ID"],
+      key_content:     ENV["ASC_KEY_CONTENT"],   # Contenu .p8 en base64
+      is_key_content_base64: true,
+      in_house:        false,
+    )
+  end
+
+  # Changelog auto depuis les commits Git
+  def generate_changelog
+    changelog_from_git_commits(
+      between:         [last_git_tag, "HEAD"],
+      pretty:          "• %s",
+      merge_commit_filtering: "exclude_merges",
+    )
+  end
+
+  def release_notes_fr
+    "• Améliorations des performances de compression\n• Nouveaux codecs disponibles\n• Corrections de bugs"
+  end
+
+  def release_notes_en
+    "• Compression performance improvements\n• New codecs available\n• Bug fixes"
+  end
+
+  # ──────────────────────────────────────────
+  # ERROR HANDLER
+  # ──────────────────────────────────────────
+  error do |lane, exception, options|
+    UI.error("❌ Lane '#{lane}' a échoué : #{exception.message}")
+    # Nettoyage keychain en cas d'erreur
+    `security delete-keychain build.keychain 2>/dev/null || true`
+  end
+
+end
