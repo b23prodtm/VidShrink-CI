@@ -1,26 +1,27 @@
 # Gemfile
 # Dépendances Ruby pour Fastlane – VidShrink CI/CD
 #
-# NOTE : ce projet utilise `bundle config force_ruby_platform true`
-# (voir .bundle/config) pour éviter toute compilation d'extension C native
-# (json, racc, ffi, etc.) en CI et en local.
-# Ne pas supprimer .bundle/config du repo.
+# json est une gem C obligatoire dans la chaîne fastlane.
+# Sur les executors CircleCI macOS (Xcode CLT présent), elle compile normalement.
+# On l'épingle ici pour éviter que Bundler tente d'installer une version
+# incompatible avec le Ruby embarqué dans l'executor.
 
 source "https://rubygems.org"
 
 ruby ">= 3.2"
 
+# ── json : épinglé pour éviter les conflits de version avec Ruby stdlib ────────
+# json >= 2.7 est bundlée avec Ruby 3.3+. On accepte la version du runtime.
+gem "json", ">= 2.7"
+
 # ── Core Fastlane ─────────────────────────────────────────────────────────────
 gem "fastlane", "~> 2.220"
 
-# ── Plugins Fastlane (sans dépendances C natives) ─────────────────────────────
+# ── Plugins Fastlane ──────────────────────────────────────────────────────────
 gem "fastlane-plugin-changelog"    # Changelog auto depuis les commits Git
 gem "fastlane-plugin-versioning"   # Gestion avancée des versions semver
-# fastlane-plugin-badge retiré : dépend de `badge` → `mini_magick` → ImageMagick
-# (binaire natif). Utiliser `appicon` ou ajouter le badge manuellement en CI.
 
-# ── Rubocop (local uniquement, jamais en CI) ──────────────────────────────────
-# Lance `ENABLE_RUBOCOP=1 bundle install` en local si vous voulez rubocop.
+# ── Rubocop (local uniquement avec ENABLE_RUBOCOP=1, jamais en CI) ────────────
 if ENV["ENABLE_RUBOCOP"] == "1"
   gem "rubocop",             require: false
   gem "rubocop-performance", require: false

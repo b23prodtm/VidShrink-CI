@@ -95,9 +95,11 @@ commands:
           name: Install Ruby dependencies (Bundler)
           command: |
             gem install bundler --no-document
-            # .bundle/config dans le repo impose déjà :
-            #   BUNDLE_FORCE_RUBY_PLATFORM=true  (pas de compilation C native)
-            #   BUNDLE_PATH=vendor/bundle
+            # json est une gem C bundlée avec Ruby sur macOS (Xcode CLT présent).
+            # On la pré-installe depuis le runtime avant que Bundler intervienne,
+            # ce qui évite toute tentative de compilation depuis les sources.
+            gem list json | grep -q "^json " || gem install json --no-document || true
+            # .bundle/config définit BUNDLE_PATH=vendor/bundle
             bundle install
       - save-gems-cache
 

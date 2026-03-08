@@ -141,10 +141,11 @@ if command -v ruby &> /dev/null; then
   log "Installation des gems (Fastlane + plugins)..."
   gem install bundler --no-document --silent 2>/dev/null || \
     gem install bundler --no-document --silent --user-install
-  # .bundle/config dans le repo impose BUNDLE_FORCE_RUBY_PLATFORM=true
-  # et BUNDLE_PATH=vendor/bundle — pas besoin de les répéter ici.
+  # Pré-installer json (gem C bundlée avec Ruby, évite la recompilation)
+  gem list json | grep -q "^json " || gem install json --no-document --silent || true
+  # .bundle/config définit BUNDLE_PATH=vendor/bundle
   bundle install --quiet
-  ok "Gems installées (platform: ruby, sans compilation C)"
+  ok "Gems installées"
 else
   warn "Ruby absent – gems non installées. Nécessaire uniquement sur macOS pour les builds."
 fi
