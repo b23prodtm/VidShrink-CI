@@ -142,6 +142,8 @@ if command -v ruby &> /dev/null; then
   gem install bundler --no-document --silent 2>/dev/null || \
     gem install bundler --no-document --silent --user-install
   bundle config set --local path 'vendor/bundle'
+  # Force les gems pré-compilées Ruby pures (évite la compilation de racc & co.)
+  bundle config set --local force_ruby_platform true
   bundle install --quiet
   ok "Gems installées"
 else
