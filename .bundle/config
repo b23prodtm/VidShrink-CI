@@ -1,0 +1,16 @@
+# .bundle/config
+# Configuration Bundler committée dans le repo.
+#
+# BUNDLE_PATH=vendor/bundle
+#   Gems installées localement, isolées du Ruby système.
+#
+# BUNDLE_PLATFORMS
+#   Déclare arm64-darwin et x86_64-darwin pour que Bundler résolve
+#   les gems PRÉCOMPILÉES pour macOS (sysrandom, json, ffi, racc…)
+#   au lieu de compiler depuis les sources.
+#   Équivalent de : bundle lock --add-platform arm64-darwin
+#
+BUNDLE_PATH: "vendor/bundle"
+BUNDLE_JOBS: "4"
+BUNDLE_RETRY: "3"
+BUNDLE_WITHOUT: "development"

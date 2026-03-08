@@ -81,3 +81,4 @@ coverage/
 # Ruby
 # ──────────────────────────────────────────
 .ruby-version
+vendor/
