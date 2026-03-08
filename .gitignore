@@ -37,8 +37,9 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output/
-vendor/bundle/
-.bundle/
+vendor/bundle/      # gems installées localement – NE PAS committer
+# .bundle/config est volontairement commité (BUNDLE_FORCE_RUBY_PLATFORM=true)
+# Ne pas ajouter .bundle/ ici.
 
 # ──────────────────────────────────────────
 # Secrets & Credentials (JAMAIS dans Git)
