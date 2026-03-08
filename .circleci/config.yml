@@ -61,15 +61,19 @@ commands:
     steps:
       - restore_cache:
           keys:
-            - gems-v3-{{ checksum "Gemfile.lock" }}
-            - gems-v3-
+            # Cache précis : Gemfile.lock + version Xcode (les gems C dépendent du compilateur)
+            - gems-v4-{{ arch }}-{{ checksum "Gemfile.lock" }}
+            - gems-v4-{{ arch }}-
 
   save-gems-cache:
     steps:
       - save_cache:
-          key: gems-v3-{{ checksum "Gemfile.lock" }}
+          key: gems-v4-{{ arch }}-{{ checksum "Gemfile.lock" }}
           paths:
             - vendor/bundle
+            # Cache aussi les gems système pré-compilées (json, sysrandom, ffi…)
+            - /Users/distiller/.rbenv/versions
+            - /usr/local/lib/ruby/gems
 
   # Restore/save cache SPM (Swift Package Manager)
   restore-spm-cache:
@@ -92,15 +96,17 @@ commands:
     steps:
       - restore-gems-cache
       - run:
-          name: Install Ruby dependencies (Bundler)
+          name: Configure Bundler platform
           command: |
             gem install bundler --no-document
-            # json est une gem C bundlée avec Ruby sur macOS (Xcode CLT présent).
-            # On la pré-installe depuis le runtime avant que Bundler intervienne,
-            # ce qui évite toute tentative de compilation depuis les sources.
-            gem list json | grep -q "^json " || gem install json --no-document || true
-            # .bundle/config définit BUNDLE_PATH=vendor/bundle
-            bundle install
+            # Déclarer la plateforme darwin pour que Bundler télécharge
+            # les gems PRÉCOMPILÉES (arm64-darwin) au lieu de compiler depuis les sources.
+            # Ceci résout les erreurs sur sysrandom, json, ffi, racc, etc.
+            bundle lock --add-platform arm64-darwin
+            bundle lock --add-platform x86_64-darwin
+      - run:
+          name: Install gems
+          command: bundle install
       - save-gems-cache
 
   # Configuration des credentials Apple

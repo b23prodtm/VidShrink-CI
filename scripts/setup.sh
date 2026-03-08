@@ -141,9 +141,15 @@ if command -v ruby &> /dev/null; then
   log "Installation des gems (Fastlane + plugins)..."
   gem install bundler --no-document --silent 2>/dev/null || \
     gem install bundler --no-document --silent --user-install
-  # Pré-installer json (gem C bundlée avec Ruby, évite la recompilation)
-  gem list json | grep -q "^json " || gem install json --no-document --silent || true
-  # .bundle/config définit BUNDLE_PATH=vendor/bundle
+
+  # Déclarer les plateformes darwin pour que Bundler télécharge
+  # les gems précompilées (arm64-darwin / x86_64-darwin) au lieu
+  # de compiler depuis les sources (sysrandom, json, ffi, racc…).
+  log "Déclaration des plateformes Bundler..."
+  bundle lock --add-platform arm64-darwin   2>/dev/null || true
+  bundle lock --add-platform x86_64-darwin  2>/dev/null || true
+  bundle lock --add-platform ruby           2>/dev/null || true
+
   bundle install --quiet
   ok "Gems installées"
 else
