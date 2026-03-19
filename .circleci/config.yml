@@ -42,7 +42,7 @@ executors:
   macos-executor:
     macos:
       xcode: << pipeline.parameters.xcode-version >>
-    resource_class: macos.m1.large.gen1
+    resource_class: m4pro.medium
     environment:
       BUNDLE_PATH: vendor/bundle
       FL_OUTPUT_DIR: output
