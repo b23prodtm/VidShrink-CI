@@ -2,7 +2,7 @@
 
 > Application iOS native de compression vidéo — réduisez le poids de vos vidéos directement depuis votre Photothèque, sans perte de qualité visible.
 
-[![CircleCI](https://dl.circleci.com/status-badge/img/gh/votre-org/VidShrink-CI/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/votre-org/VidShrink/tree/main)
+[![CircleCI](https://dl.circleci.com/status-badge/img/gh/b23prodtm/VidShrink-CI/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/gh/b23prodtm/VidShrink-CI/tree/main)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-iOS%2016.4%2B-lightgrey)](https://developer.apple.com/ios/)
 [![Swift](https://img.shields.io/badge/Swift-5.9-orange)](https://swift.org)
